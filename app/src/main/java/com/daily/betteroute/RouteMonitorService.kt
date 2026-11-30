@@ -678,8 +678,7 @@ class RouteMonitorService : AccessibilityService() {
         mainHandler.post {
             removeBanner()
 
-            val hasAnyVip = topOffers.any { it.isVipPriority }
-            val durationMs = if (hasAnyVip) 8000L else 7000L
+            val durationMs = 12000L
 
             val container = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
