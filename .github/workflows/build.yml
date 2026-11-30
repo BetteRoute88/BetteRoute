@@ -17,6 +17,14 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
+      - name: Generate Permanent Keystore Base64
+        run: |
+          keytool -genkeypair -v -keystore debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
+          echo "=== COPY EVERYTHING BETWEEN THE LINES ==="
+          base64 -w 0 debug.keystore
+          echo ""
+          echo "=== END OF KEYSTORE ==="
+
         uses: actions/setup-java@v4
         with:
           java-version: '17'
