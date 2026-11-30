@@ -15,9 +15,22 @@ android {
         versionName (project.hasProperty('versionName') ? project.property('versionName') : "1.0")
     }
 
+    signingConfigs {
+        fixedDebug {
+            storeFile file("betteroute-fixed.keystore")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig signingConfigs.fixedDebug
+        }
         release {
             minifyEnabled false
+            signingConfig signingConfigs.fixedDebug
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
