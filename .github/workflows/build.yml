@@ -22,13 +22,10 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Generate Permanent Keystore Base64
+      - name: Restore Fixed Debug Keystore
         run: |
-          keytool -genkeypair -v -keystore debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
-          echo "=== COPY EVERYTHING BETWEEN THE LINES ==="
-          base64 -w 0 debug.keystore
-          echo ""
-          echo "=== END OF KEYSTORE ==="
+          mkdir -p ~/.android
+          echo "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" | base64 --decode > ~/.android/debug.keystore
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
