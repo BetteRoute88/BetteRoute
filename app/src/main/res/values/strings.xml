@@ -1,0 +1,43 @@
+<resources>
+    <string name="app_name">BetteRoute</string>
+    <string name="accessibility_service_description">Monitors route offers for matching stores, time windows, and priority alerts.</string>
+
+    <string name="lang_label">Language / 语言 / Idioma</string>
+    <string name="preset_label">⚡ Quick Presets (Tap to load, Long-press to save current)</string>
+    <string name="preset_1">Preset 1</string>
+    <string name="preset_2">Preset 2</string>
+    <string name="preset_3">Preset 3</string>
+
+    <string name="status_checking">Service Status: Checking...</string>
+    <string name="status_no_perm">Status: ⚠️ Accessibility Permission Needed</string>
+    <string name="status_running">Status: 🟢 Monitoring Active</string>
+    <string name="status_stopped">Status: 🔴 Stopped (Overlay Hidden)</string>
+
+    <string name="btn_start">▶ Start</string>
+    <string name="btn_stop">■ Stop</string>
+
+    <string name="label_vip">⭐ VIP Whitelist (Regulars / Easy Streets)</string>
+    <string name="hint_vip">Enter customer name or street</string>
+
+    <string name="label_blacklist">🚫 Blacklist Keywords (Dorms / Apts / Hard Parking)</string>
+    <string name="hint_blacklist">Enter keyword, e.g. Hofstra or Apt</string>
+
+    <string name="label_stores">🏪 Pickup Stores (Leave empty for all stores)</string>
+    <string name="hint_store">Enter store, e.g. Target or Lidl</string>
+
+    <string name="btn_add">Add</string>
+    <string name="label_time">⏰ Allowed Delivery Windows (24h, e.g. 9-12, 16-19)</string>
+    <string name="label_min_pay">💰 Minimum Est. Pay ($ USD, 0 = no limit)</string>
+    <string name="cb_preferred">Enable Preferred Member Priority Alert</string>
+    <string name="cb_ignore_urgent">⏳ Ignore orders starting now or within 1 hour</string>
+    <string name="cb_keep_screen">📱 Keep Screen On while monitoring (Prevent lock)</string>
+
+    <string name="btn_save">Save Rules &amp; Switches</string>
+    <string name="btn_open_settings">Open Accessibility Settings</string>
+    <string name="btn_export">Copy Backup</string>
+    <string name="btn_import">Paste Restore</string>
+
+    <string name="label_history">📜 Recent Alert History (Last 20 hits)</string>
+    <string name="btn_clear_history">Clear Log</string>
+    <string name="history_empty">No matched alerts recorded yet.</string>
+</resources>

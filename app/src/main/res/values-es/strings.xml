@@ -1,0 +1,43 @@
+<resources>
+    <string name="app_name">BetteRoute</string>
+    <string name="accessibility_service_description">Monitorea ofertas de entrega por tiendas, horarios y clientes VIP.</string>
+
+    <string name="lang_label">Idioma / Language / 语言</string>
+    <string name="preset_label">⚡ Perfiles Rápidos (Toca para cargar, Mantén para guardar)</string>
+    <string name="preset_1">Perfil 1</string>
+    <string name="preset_2">Perfil 2</string>
+    <string name="preset_3">Perfil 3</string>
+
+    <string name="status_checking">Estado: Verificando...</string>
+    <string name="status_no_perm">Estado: ⚠️ Falta permiso de accesibilidad</string>
+    <string name="status_running">Estado: 🟢 Monitoreo activo</string>
+    <string name="status_stopped">Estado: 🔴 Detenido (Burbuja oculta)</string>
+
+    <string name="btn_start">▶ Iniciar</string>
+    <string name="btn_stop">■ Detener</string>
+
+    <string name="label_vip">⭐ Lista Blanca VIP (Clientes / Calles fáciles)</string>
+    <string name="hint_vip">Ingresa cliente o calle, ej. Sarah M.</string>
+
+    <string name="label_blacklist">🚫 Palabras Bloqueadas (Apartamentos / Campus)</string>
+    <string name="hint_blacklist">Ingresa palabra clave, ej. Apt</string>
+
+    <string name="label_stores">🏪 Tiendas de Recogida (Vacío = todas)</string>
+    <string name="hint_store">Ingresa tienda, ej. Target o Lidl</string>
+
+    <string name="btn_add">Añadir</string>
+    <string name="label_time">⏰ Horarios Permitidos (24h, ej. 9-12, 16-19)</string>
+    <string name="label_min_pay">💰 Pago Mínimo Estimado ($ USD, 0 = sin límite)</string>
+    <string name="cb_preferred">Activar alerta prioritaria para Preferred Member</string>
+    <string name="cb_ignore_urgent">⏳ Ignorar pedidos que inicien ahora o en 1 hora</string>
+    <string name="cb_keep_screen">📱 Mantener pantalla encendida al monitorear</string>
+
+    <string name="btn_save">Guardar Reglas y Preferencias</string>
+    <string name="btn_open_settings">Abrir Ajustes de Accesibilidad</string>
+    <string name="btn_export">Copiar Respaldo</string>
+    <string name="btn_import">Pegar y Restaurar</string>
+
+    <string name="label_history">📜 Historial Reciente (Últimas 20 alertas)</string>
+    <string name="btn_clear_history">Borrar</string>
+    <string name="history_empty">Aún no hay alertas registradas.</string>
+</resources>

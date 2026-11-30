@@ -1,0 +1,43 @@
+<resources>
+    <string name="app_name">BetteRoute 路线助手</string>
+    <string name="accessibility_service_description">实时监测配送订单的门店、时段及优选客户并发出提醒。</string>
+
+    <string name="lang_label">语言 / Language / Idioma</string>
+    <string name="preset_label">⚡ 多场景快捷预设 (点击切换，长按保存当前规则到此槽位)</string>
+    <string name="preset_1">方案一 (早晚班)</string>
+    <string name="preset_2">方案二 (周末全天)</string>
+    <string name="preset_3">方案三 (高价模式)</string>
+
+    <string name="status_checking">服务状态：检测中...</string>
+    <string name="status_no_perm">服务状态：⚠️ 未开启无障碍权限</string>
+    <string name="status_running">服务状态：🟢 正在后台实时监控中</string>
+    <string name="status_stopped">服务状态：🔴 已停止监控 (悬浮窗已关闭)</string>
+
+    <string name="btn_start">▶ 开始监控</string>
+    <string name="btn_stop">■ 停止监控</string>
+
+    <string name="label_vip">⭐ VIP 重点白名单 (老客户名 / 优质街道)</string>
+    <string name="hint_vip">输入客户名或街道，如 Sarah M.</string>
+
+    <string name="label_blacklist">🚫 黑名单关键词 (宿舍 / 公寓 / 难停车地)</string>
+    <string name="hint_blacklist">输入屏蔽词，如 Hofstra 或 Apt</string>
+
+    <string name="label_stores">🏪 指定取货门店 (留空表示不限门店)</string>
+    <string name="hint_store">输入门店，如 Target 或 Lidl</string>
+
+    <string name="btn_add">添加</string>
+    <string name="label_time">⏰ 允许送达时间段 (24小时制，如 9-12, 16-19)</string>
+    <string name="label_min_pay">💰 最低报酬门槛 ($ 美元，填 0 表示不限)</string>
+    <string name="cb_preferred">开启 Preferred Member (优选常客) 重点强提醒</string>
+    <string name="cb_ignore_urgent">⏳ 不提醒马上开始或 1 小时内开始的急单</string>
+    <string name="cb_keep_screen">📱 监控时保持屏幕常亮 (车载防锁屏漏单)</string>
+
+    <string name="btn_save">保存时间段、金额与开关设置</string>
+    <string name="btn_open_settings">前往系统无障碍权限设置</string>
+    <string name="btn_export">复制备份配置</string>
+    <string name="btn_import">粘贴恢复配置</string>
+
+    <string name="label_history">📜 最近提醒记录 (自动保存最近 20 条命中)</string>
+    <string name="btn_clear_history">清空记录</string>
+    <string name="history_empty">暂无提醒记录，发现好单后会自动记录在此。</string>
+</resources>
