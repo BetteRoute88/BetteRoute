@@ -11,8 +11,8 @@ android {
         applicationId "com.daily.betteroute"
         minSdk 26
         targetSdk 34
-        versionCode 4
-        versionName "2.01"
+        versionCode (project.hasProperty('versionCode') ? project.property('versionCode').toInteger() : 10)
+        versionName (project.hasProperty('versionName') ? project.property('versionName') : "1.0")
     }
 
     buildTypes {
