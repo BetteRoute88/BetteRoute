@@ -22,10 +22,10 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Restore Fixed Debug Keystore
+      - name: Restore and Verify Fixed Keystore
         run: |
-          mkdir -p ~/.android
-          echo "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" | base64 --decode > ~/.android/debug.keystore
+          echo "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" | tr -d '\n\r ' | base64 -d > app/betteroute-fixed.keystore
+          keytool -list -keystore app/betteroute-fixed.keystore -storepass android
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
