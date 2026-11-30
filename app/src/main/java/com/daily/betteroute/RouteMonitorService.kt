@@ -31,6 +31,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -43,14 +44,15 @@ class RouteMonitorService : AccessibilityService() {
     private var toggleBubble: TextView? = null
     private var bannerContainer: View? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val removeBannerRunnable = Runnable { removeBanner() }
 
     private var isMonitoringActive = true
     private var lastScanTime = 0L
-    private val scanThrottleMs = 300L
+    private val scanThrottleMs = 450L
 
     private var lastAlertTime = 0L
-    private val alertCooldownMs = 4000L
-    private var lastAlertFingerprint = ""
+    private val alertCooldownMs = 3000L
+    private val offerDedupeWindowMs = 45 * 60 * 1000L // Remember each alerted offer for 45 minutes
 
     private val controlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -68,6 +70,7 @@ class RouteMonitorService : AccessibilityService() {
     )
 
     data class OfferMatch(
+        val uniqueKey: String,
         val isVipPriority: Boolean,
         val vipReason: String,
         val store: String,
@@ -76,6 +79,7 @@ class RouteMonitorService : AccessibilityService() {
         val payDisplay: String,
         val estimatedPay: Double,
         val itemCount: Int,
+        val distanceText: String,
         val score: Double,
         val cardBounds: Rect
     )
@@ -105,13 +109,12 @@ class RouteMonitorService : AccessibilityService() {
 
     private fun startMonitoringAndShowOverlay() {
         isMonitoringActive = true
-        lastAlertFingerprint = ""
         if (toggleBubble == null) {
             setupFloatingBubble()
         } else {
-            toggleBubble?.text = "监控中"
-            toggleBubble?.background = createRoundBackground("#1E8E3E", 50f)
-            toggleBubble?.alpha = 0.55f
+            toggleBubble?.text = "● ON"
+            toggleBubble?.background = createRoundBackground("#16A34A", 50f)
+            toggleBubble?.alpha = 0.65f
             updateBubbleKeepScreenFlag()
         }
     }
@@ -151,14 +154,14 @@ class RouteMonitorService : AccessibilityService() {
         val keepScreen = prefs.getBoolean("keep_screen_on", false)
 
         val bubble = TextView(this).apply {
-            text = "监控中"
+            text = "● ON"
             setTextColor(Color.WHITE)
-            textSize = 12f
+            textSize = 11.5f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            alpha = 0.55f
-            setPadding(24, 14, 24, 14)
-            background = createRoundBackground("#1E8E3E", 50f)
+            alpha = 0.65f
+            setPadding(22, 12, 22, 12)
+            background = createRoundBackground("#16A34A", 50f)
         }
 
         var windowFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
@@ -174,8 +177,8 @@ class RouteMonitorService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            x = 16
-            y = 420
+            x = 18
+            y = 140
         }
 
         var initialX = 0
@@ -185,7 +188,7 @@ class RouteMonitorService : AccessibilityService() {
         var isDragging = false
         var isLongPressTriggered = false
 
-        val dimBubbleRunnable = Runnable { bubble.alpha = 0.55f }
+        val dimBubbleRunnable = Runnable { bubble.alpha = 0.65f }
 
         val longPressStopRunnable = Runnable {
             if (!isDragging) {
@@ -193,7 +196,7 @@ class RouteMonitorService : AccessibilityService() {
                 getSharedPreferences("RoutePrefs", Context.MODE_PRIVATE)
                     .edit().putBoolean("service_running", false).apply()
                 stopMonitoringAndHideOverlay()
-                Toast.makeText(this, "■ 已停止监控并隐藏悬浮窗", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "■ Monitoring stopped", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -228,13 +231,12 @@ class RouteMonitorService : AccessibilityService() {
                     if (!isDragging && !isLongPressTriggered) {
                         isMonitoringActive = !isMonitoringActive
                         if (isMonitoringActive) {
-                            lastAlertFingerprint = ""
-                            bubble.text = "监控中"
-                            bubble.background = createRoundBackground("#1E8E3E", 50f)
+                            bubble.text = "● ON"
+                            bubble.background = createRoundBackground("#16A34A", 50f)
                         } else {
                             removeBanner()
-                            bubble.text = "已暂停"
-                            bubble.background = createRoundBackground("#757575", 50f)
+                            bubble.text = "❚❚ OFF"
+                            bubble.background = createRoundBackground("#64748B", 50f)
                         }
                         updateBubbleKeepScreenFlag()
                     }
@@ -298,7 +300,7 @@ class RouteMonitorService : AccessibilityService() {
         val allowedStores = (prefs.getString("allowed_stores", "") ?: "")
             .split(",").map { it.trim() }.filter { it.isNotEmpty() }
 
-        val allowedHourRanges = parseTimeRanges(prefs.getString("time_ranges", "9-12, 16-19") ?: "")
+        val allowedHourRanges = parseTimeRanges(prefs.getString("time_ranges", "9-18") ?: "")
         if (allowedHourRanges.isEmpty()) return
 
         val minPay = prefs.getFloat("min_pay", 0f).toDouble()
@@ -312,59 +314,104 @@ class RouteMonitorService : AccessibilityService() {
         val preferredPriority = prefs.getBoolean("preferred_priority", true)
         val ignoreUrgent = prefs.getBoolean("ignore_urgent", false)
 
+        val allScreenTexts = mutableListOf<TextNodeInfo>()
+        collectTextWithPosition(rootNode, allScreenTexts)
+
+        val cardNodes = mutableListOf<AccessibilityNodeInfo>()
+        val seenBounds = mutableSetOf<String>()
+        findOfferCards(rootNode, cardNodes, seenBounds)
+
         val validMatches = mutableListOf<OfferMatch>()
-        val scrollables = mutableListOf<AccessibilityNodeInfo>()
-        collectScrollableContainers(rootNode, scrollables)
-
-        // Prioritize the tallest vertical scrollable list (skips horizontal filter chip bars)
-        val mainList = scrollables.maxByOrNull { node ->
-            val r = Rect()
-            node.getBoundsInScreen(r)
-            r.height()
-        }
-
-        if (mainList != null) {
-            for (i in 0 until mainList.childCount) {
-                val cardNode = mainList.getChild(i) ?: continue
-                val match = evaluateCard(
-                    cardNode, allowedStores, allowedHourRanges,
-                    minPay, blacklistKeywords, vipWhitelist, preferredPriority, ignoreUrgent
-                )
-                if (match != null) validMatches.add(match)
-            }
-        }
-
-        // Fallback: if nested containers hid the cards, evaluate rootNode directly
-        if (validMatches.isEmpty()) {
+        for (cardNode in cardNodes) {
             val match = evaluateCard(
-                rootNode, allowedStores, allowedHourRanges,
+                cardNode, allScreenTexts, allowedStores, allowedHourRanges,
                 minPay, blacklistKeywords, vipWhitelist, preferredPriority, ignoreUrgent
             )
             if (match != null) validMatches.add(match)
         }
 
-        val topThreeOffers = validMatches
+        // Filter out any offer that has already been alerted within the last 45 minutes
+        val unseenOffers = validMatches
+            .distinctBy { it.uniqueKey }
+            .filter { !hasAlreadyAlertedOffer(prefs, it.uniqueKey) }
             .sortedByDescending { it.score }
             .take(3)
 
-        if (topThreeOffers.isNotEmpty()) {
-            triggerAlert(topThreeOffers)
-        } else {
-            lastAlertFingerprint = ""
+        if (unseenOffers.isNotEmpty()) {
+            triggerAlert(prefs, unseenOffers)
         }
     }
 
-    private fun collectScrollableContainers(node: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo>) {
+    private fun hasAlreadyAlertedOffer(prefs: android.content.SharedPreferences, uniqueKey: String): Boolean {
+        val now = System.currentTimeMillis()
+        val raw = prefs.getString("seen_offer_keys", "{}") ?: "{}"
+        return try {
+            val json = JSONObject(raw)
+            val timestamp = json.optLong(uniqueKey, 0L)
+            timestamp > 0L && (now - timestamp) < offerDedupeWindowMs
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun markOffersAsAlerted(prefs: android.content.SharedPreferences, offers: List<OfferMatch>) {
+        val now = System.currentTimeMillis()
+        try {
+            val raw = prefs.getString("seen_offer_keys", "{}") ?: "{}"
+            val oldJson = JSONObject(raw)
+            val cleanedJson = JSONObject()
+
+            val keys = oldJson.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val ts = oldJson.optLong(k, 0L)
+                if (now - ts < offerDedupeWindowMs) {
+                    cleanedJson.put(k, ts)
+                }
+            }
+            for (offer in offers) {
+                cleanedJson.put(offer.uniqueKey, now)
+            }
+            prefs.edit().putString("seen_offer_keys", cleanedJson.toString()).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun findOfferCards(
+        node: AccessibilityNodeInfo?,
+        outCards: MutableList<AccessibilityNodeInfo>,
+        seenBounds: MutableSet<String>
+    ) {
         if (node == null) return
-        if (node.isScrollable && node.childCount > 0) {
-            val r = Rect()
-            node.getBoundsInScreen(r)
-            if (r.height() > 250) {
-                out.add(node)
+        val text = node.text?.toString()?.trim() ?: ""
+        val timeRegex = Regex("""(\d{1,2})(?::\d{2})?\s*(AM|PM)\s*[-–—]\s*\d{1,2}(?::\d{2})?\s*(?:AM|PM)|(?:by|at)\s*(\d{1,2})(?::\d{2})?\s*(AM|PM)""", RegexOption.IGNORE_CASE)
+
+        if (text.isNotEmpty() && timeRegex.containsMatchIn(text)) {
+            var candidate: AccessibilityNodeInfo? = node
+            var bestCard: AccessibilityNodeInfo? = null
+            var hops = 0
+            while (candidate != null && hops < 6) {
+                val r = Rect()
+                candidate.getBoundsInScreen(r)
+                if (r.height() in 180..950 && r.width() > 400) {
+                    bestCard = candidate
+                    if (candidate.isClickable) break
+                }
+                candidate = candidate.parent
+                hops++
+            }
+            if (bestCard != null) {
+                val bounds = Rect()
+                bestCard.getBoundsInScreen(bounds)
+                val key = "${bounds.left}_${bounds.top}_${bounds.right}_${bounds.bottom}"
+                if (seenBounds.add(key)) {
+                    outCards.add(bestCard)
+                }
             }
         }
+
         for (i in 0 until node.childCount) {
-            collectScrollableContainers(node.getChild(i), out)
+            findOfferCards(node.getChild(i), outCards, seenBounds)
         }
     }
 
@@ -402,6 +449,7 @@ class RouteMonitorService : AccessibilityService() {
 
     private fun evaluateCard(
         cardNode: AccessibilityNodeInfo,
+        allScreenTexts: List<TextNodeInfo>,
         allowedStores: List<String>,
         allowedHourRanges: List<IntRange>,
         minPay: Double,
@@ -413,6 +461,21 @@ class RouteMonitorService : AccessibilityService() {
         val rawNodes = mutableListOf<TextNodeInfo>()
         collectTextWithPosition(cardNode, rawNodes)
         if (rawNodes.isEmpty()) return null
+
+        val cardBounds = Rect()
+        cardNode.getBoundsInScreen(cardBounds)
+
+        val zoneHeader = allScreenTexts
+            .filter { it.top in (cardBounds.top - 220)..cardBounds.top }
+            .filter { item ->
+                val t = item.text
+                t.length in 3..35 &&
+                !t.contains("Open metro", ignoreCase = true) &&
+                !t.contains("Featured", ignoreCase = true) &&
+                !t.contains("Update schedule", ignoreCase = true) &&
+                t.all { it.isLetter() || it == ' ' || it == '-' || it == '.' }
+            }
+            .maxByOrNull { it.top }?.text ?: ""
 
         if (blacklistKeywords.isNotEmpty()) {
             for (item in rawNodes) {
@@ -446,11 +509,10 @@ class RouteMonitorService : AccessibilityService() {
             else -> ""
         }
 
-        var matchedStore = if (allowedStores.isEmpty()) "任意门店" else ""
+        var matchedStore = ""
         var deliveryStartHour: Int? = null
         var windowDisplay = ""
 
-        // Supports hyphens (-), en-dashes (–), em-dashes (—), and single "Deliver by 12:00 PM" timestamps
         val rangeRegex = Regex("""(\d{1,2})(?::\d{2})?\s*(AM|PM)\s*[-–—]\s*\d{1,2}(?::\d{2})?\s*(?:AM|PM)""", RegexOption.IGNORE_CASE)
         val singleTimeRegex = Regex("""(?:by|at)\s*(\d{1,2})(?::\d{2})?\s*(AM|PM)""", RegexOption.IGNORE_CASE)
 
@@ -486,39 +548,70 @@ class RouteMonitorService : AccessibilityService() {
 
         if (allowedHourRanges.none { range -> hour in range }) return null
 
+        val detectedStoreLine = sortedNodes.firstOrNull { item ->
+            val t = item.text
+            !t.startsWith("$") &&
+            !t.contains("Shop & deliver", ignoreCase = true) &&
+            !t.contains("Deliver ", ignoreCase = true) &&
+            !t.contains("items", ignoreCase = true) &&
+            !t.contains("Prepaid", ignoreCase = true) &&
+            !t.contains("Promo", ignoreCase = true) &&
+            !Regex("""^\d+(\.\d+)?\s*mi$""", RegexOption.IGNORE_CASE).matches(t)
+        }?.text ?: "Target Store"
+
+        val displayStore = detectedStoreLine.ifEmpty { matchedStore.ifEmpty { "Target Store" } }
+
         val detectedDropoff = sortedNodes.lastOrNull { item ->
-            Regex(""",\s*[A-Z]{2}\b""").containsMatchIn(item.text) ||
-            item.text.contains("Deliver", ignoreCase = true)
-        }?.text?.removePrefix("Deliver to ")?.trim() ?: "送达目的地"
+            Regex(""",\s*[A-Z]{2}\b""").containsMatchIn(item.text)
+        }?.text?.trim() ?: zoneHeader
 
         var estimatedPay = 0.0
         var payDisplay = ""
         var itemCount = 0
+        var distanceText = ""
         var isPromo = false
 
         val payRegex = Regex("""\$(\d+(?:\.\d{1,2})?)""")
-        val itemRegex = Regex("""(\d+)\s*items?\b""", RegexOption.IGNORE_CASE)
+        val bundleItemRegex = Regex("""(\d+)\s*\+\s*(\d+)\s*total\s*items?""", RegexOption.IGNORE_CASE)
+        val itemRegex = Regex("""(\d+)\s*(?:total\s*)?items?\b""", RegexOption.IGNORE_CASE)
+        val distRegex = Regex("""\b(\d+(?:\.\d+)?\s*mi)\b""", RegexOption.IGNORE_CASE)
 
         for (item in sortedNodes) {
             val text = item.text
             if (text.contains("Promo", ignoreCase = true)) isPromo = true
-            payRegex.findAll(text).forEach { m ->
-                val amount = m.groupValues[1].toDoubleOrNull() ?: 0.0
-                if (amount > estimatedPay) {
-                    estimatedPay = amount
-                    payDisplay = m.value
+            if (estimatedPay == 0.0) {
+                payRegex.find(text)?.let { m ->
+                    val amount = m.groupValues[1].toDoubleOrNull() ?: 0.0
+                    if (amount > 0.0) {
+                        estimatedPay = amount
+                        payDisplay = m.value
+                    }
                 }
             }
             if (itemCount == 0) {
-                itemRegex.find(text)?.let { m ->
-                    itemCount = m.groupValues[1].toIntOrNull() ?: 0
+                val bundleMatch = bundleItemRegex.find(text)
+                if (bundleMatch != null) {
+                    val a = bundleMatch.groupValues[1].toIntOrNull() ?: 0
+                    val b = bundleMatch.groupValues[2].toIntOrNull() ?: 0
+                    itemCount = a + b
+                } else {
+                    itemRegex.find(text)?.let { m ->
+                        itemCount = m.groupValues[1].toIntOrNull() ?: 0
+                    }
+                }
+            }
+            if (distanceText.isEmpty()) {
+                distRegex.find(text)?.let { m ->
+                    distanceText = m.groupValues[1]
                 }
             }
         }
 
-        if (!isVipHit && minPay > 0.0 && estimatedPay > 0.0 && estimatedPay < minPay) {
+        if (!isVipHit && minPay > 0.0 && estimatedPay < minPay) {
             return null
         }
+
+        if (!isVipHit && allowedStores.isNotEmpty() && matchedStore.isEmpty()) return null
 
         var score = 0.0
         if (isVipHit) score += 1000.0
@@ -526,28 +619,31 @@ class RouteMonitorService : AccessibilityService() {
         if (isPromo) score += 50.0
         score -= itemCount * 0.5
 
-        val bounds = Rect()
-        cardNode.getBoundsInScreen(bounds)
+        val uniqueKey = "${displayStore.lowercase()}_${payDisplay}_${windowDisplay.lowercase()}_${itemCount}_${distanceText.lowercase()}"
 
-        if (!isVipHit && allowedStores.isNotEmpty() && matchedStore.isEmpty()) return null
-
-        val displayStore = matchedStore.ifEmpty { "目标门店" }
-        return OfferMatch(isVipHit, vipReason, displayStore, detectedDropoff, windowDisplay, payDisplay, estimatedPay, itemCount, score, bounds)
+        return OfferMatch(
+            uniqueKey = uniqueKey,
+            isVipPriority = isVipHit,
+            vipReason = vipReason,
+            store = displayStore,
+            dropoffCity = detectedDropoff,
+            windowText = windowDisplay,
+            payDisplay = payDisplay,
+            estimatedPay = estimatedPay,
+            itemCount = itemCount,
+            distanceText = distanceText,
+            score = score,
+            cardBounds = cardBounds
+        )
     }
 
-    private fun triggerAlert(topOffers: List<OfferMatch>) {
-        val fingerprint = topOffers.joinToString("|") {
-            "${it.store}_${it.dropoffCity}_${it.windowText}_${it.payDisplay}"
-        }
-
+    private fun triggerAlert(prefs: android.content.SharedPreferences, topOffers: List<OfferMatch>) {
         val currentTime = System.currentTimeMillis()
-        if (fingerprint == lastAlertFingerprint && (currentTime - lastAlertTime < 15000L)) return
         if (currentTime - lastAlertTime < alertCooldownMs) return
-
-        lastAlertFingerprint = fingerprint
         lastAlertTime = currentTime
 
-        saveAlertToHistory(topOffers.first())
+        markOffersAsAlerted(prefs, topOffers)
+        saveAlertToHistory(prefs, topOffers.first())
 
         val hasAnyVip = topOffers.any { it.isVipPriority }
         showTopOffersBanner(topOffers)
@@ -555,13 +651,18 @@ class RouteMonitorService : AccessibilityService() {
         triggerAlertVibration(hasAnyVip)
     }
 
-    private fun saveAlertToHistory(bestOffer: OfferMatch) {
+    private fun saveAlertToHistory(prefs: android.content.SharedPreferences, bestOffer: OfferMatch) {
         try {
-            val prefs = getSharedPreferences("RoutePrefs", Context.MODE_PRIVATE)
-            val timeStr = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
-            val vipPrefix = if (bestOffer.isVipPriority) "[VIP] " else ""
+            val timeStr = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date())
+            val vipPrefix = if (bestOffer.isVipPriority) "👑 " else ""
             val payStr = bestOffer.payDisplay.ifEmpty { "$?" }
-            val newLine = "• [$timeStr] $vipPrefix$payStr | ${bestOffer.store} ➔ ${bestOffer.dropoffCity} (${bestOffer.windowText})"
+            val metaParts = mutableListOf<String>()
+            if (bestOffer.itemCount > 0) metaParts.add("${bestOffer.itemCount} items")
+            if (bestOffer.distanceText.isNotEmpty()) metaParts.add(bestOffer.distanceText)
+            if (bestOffer.dropoffCity.isNotEmpty()) metaParts.add(bestOffer.dropoffCity)
+            val metaStr = if (metaParts.isNotEmpty()) " • ${metaParts.joinToString(" • ")}" else ""
+
+            val newLine = "• [$timeStr] $vipPrefix$payStr | ${bestOffer.store} (${bestOffer.windowText})$metaStr"
 
             val existing = prefs.getString("alert_history", "") ?: ""
             val lines = if (existing.isEmpty()) mutableListOf() else existing.split("\n").toMutableList()
@@ -578,34 +679,34 @@ class RouteMonitorService : AccessibilityService() {
             removeBanner()
 
             val hasAnyVip = topOffers.any { it.isVipPriority }
-            val durationMs = if (hasAnyVip) 6500L else 5000L
+            val durationMs = if (hasAnyVip) 8000L else 7000L
 
             val container = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(24, 12, 24, 12)
+                setPadding(24, 16, 24, 16)
             }
 
             val headerRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(24, 12, 24, 12)
-                background = createRoundBackground("#202124", 20f)
+                setPadding(26, 14, 26, 14)
+                background = createRoundBackground("#0F172A", 24f)
             }
 
             val headerTitle = TextView(this).apply {
-                text = "🎯 Top ${topOffers.size} 匹配 (点卡片抢单 / 点地图看路线)"
+                text = "🎯 ${topOffers.size} New Match${if (topOffers.size > 1) "es" else ""} (Tap card to claim)"
                 setTextColor(Color.WHITE)
-                textSize = 12.5f
+                textSize = 13f
                 typeface = Typeface.DEFAULT_BOLD
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
 
             val closeBtn = TextView(this).apply {
-                text = "✕ 关闭"
-                setTextColor(Color.parseColor("#BDC1C6"))
-                textSize = 13f
+                text = "✕"
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 15f
                 typeface = Typeface.DEFAULT_BOLD
-                setPadding(16, 4, 8, 4)
+                setPadding(20, 4, 8, 4)
                 setOnClickListener { removeBanner() }
             }
 
@@ -615,34 +716,31 @@ class RouteMonitorService : AccessibilityService() {
 
             topOffers.forEachIndexed { index, offer ->
                 val rank = index + 1
-                val cardBgColor = if (offer.isVipPriority) "#E37400" else "#D93025"
+                val cardBgColor = if (offer.isVipPriority) "#D97706" else "#DC2626"
 
-                val rankBadge = when (rank) {
-                    1 -> "🥇 #1"
-                    2 -> "🥈 #2"
-                    else -> "🥉 #3"
-                }
-
-                val vipTag = if (offer.isVipPriority) " [${offer.vipReason}]" else ""
-                val payTag = if (offer.payDisplay.isNotEmpty()) " 💰 ${offer.payDisplay}" else ""
-                val itemTag = if (offer.itemCount > 0) " (${offer.itemCount}件)" else ""
+                val vipTag = if (offer.isVipPriority) "${offer.vipReason} • " else ""
+                val payTag = if (offer.payDisplay.isNotEmpty()) offer.payDisplay else ""
+                val itemTag = if (offer.itemCount > 0) " • ${offer.itemCount} items" else ""
+                val distTag = if (offer.distanceText.isNotEmpty()) " • ${offer.distanceText}" else ""
+                val destTag = if (offer.dropoffCity.isNotEmpty()) " ➔ ${offer.dropoffCity}" else ""
 
                 val cardRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    background = createRoundBackground(cardBgColor, 20f)
-                    setPadding(22, 16, 18, 16)
+                    background = createRoundBackground(cardBgColor, 24f)
+                    setPadding(24, 18, 20, 18)
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = 8 }
+                    ).apply { topMargin = 10 }
                 }
 
                 val infoView = TextView(this).apply {
-                    text = "$rankBadge$vipTag$payTag$itemTag\n🏪 ${offer.store} ➔ 📍 ${offer.dropoffCity} | ⏰ ${offer.windowText}"
+                    text = "#$rank  $vipTag$payTag$itemTag$distTag\n🏪 ${offer.store}$destTag  •  ⏰ ${offer.windowText}"
                     setTextColor(Color.WHITE)
-                    textSize = if (rank == 1) 14f else 12.5f
+                    textSize = if (rank == 1) 14.5f else 13f
                     typeface = Typeface.DEFAULT_BOLD
+                    setLineSpacing(6f, 1.1f)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
 
                     setOnClickListener {
@@ -652,17 +750,18 @@ class RouteMonitorService : AccessibilityService() {
                 }
 
                 val mapBtn = TextView(this).apply {
-                    text = "🗺️\n路线"
+                    text = "🗺️\nMap"
                     setTextColor(Color.WHITE)
-                    textSize = 11f
+                    textSize = 11.5f
                     typeface = Typeface.DEFAULT_BOLD
                     gravity = Gravity.CENTER
-                    setPadding(18, 10, 18, 10)
-                    background = createRoundBackground("#33000000", 14f)
+                    setPadding(20, 12, 20, 12)
+                    background = createRoundBackground("#33000000", 16f)
 
                     setOnClickListener {
                         removeBanner()
-                        openGoogleMapsRoute(offer.dropoffCity)
+                        val target = offer.dropoffCity.ifEmpty { offer.store }
+                        openGoogleMapsRoute(target)
                     }
                 }
 
@@ -679,26 +778,26 @@ class RouteMonitorService : AccessibilityService() {
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                y = 90
+                y = 85
             }
 
             bannerContainer = container
             windowManager.addView(container, params)
-            mainHandler.postDelayed({ removeBanner() }, durationMs)
+            mainHandler.postDelayed(removeBannerRunnable, durationMs)
         }
     }
 
-    private fun openGoogleMapsRoute(destinationCity: String) {
+    private fun openGoogleMapsRoute(destination: String) {
         try {
-            val encodedDest = Uri.encode(destinationCity)
+            val encodedDest = Uri.encode(destination)
             val gmmIntentUri = Uri.parse("google.navigation:q=$encodedDest")
             val mapIntent = Intent(Intent.ACTION_VIEW, gmmIntentUri).apply {
                 setPackage("com.google.android.apps.maps")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             startActivity(mapIntent)
-        } catch (e: Exception) {
-            Toast.makeText(this, "未找到 Google Maps App", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Google Maps not found", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -731,6 +830,7 @@ class RouteMonitorService : AccessibilityService() {
     }
 
     private fun removeBanner() {
+        mainHandler.removeCallbacks(removeBannerRunnable)
         bannerContainer?.let {
             try {
                 windowManager.removeView(it)
@@ -762,8 +862,7 @@ class RouteMonitorService : AccessibilityService() {
             if (isVip) {
                 mainHandler.postDelayed({ if (ringtone.isPlaying) ringtone.stop() }, 1800L)
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (_: Exception) {
         }
     }
 
@@ -788,8 +887,7 @@ class RouteMonitorService : AccessibilityService() {
                 @Suppress("DEPRECATION")
                 vibrator.vibrate(pattern, -1)
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (_: Exception) {
         }
     }
 
