@@ -256,7 +256,8 @@ class RouteMonitorService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!isMonitoringActive) return
-        if (event?.packageName?.toString() != "com.shipt.shopper") return
+        val pkg = event?.packageName?.toString() ?: return
+        if (!pkg.contains("shipt", ignoreCase = true)) return
 
         val now = System.currentTimeMillis()
         if (now - lastScanTime < scanThrottleMs) return
@@ -270,7 +271,7 @@ class RouteMonitorService : AccessibilityService() {
 
     private fun isInsideActiveOrderOrDetailScreen(rootNode: AccessibilityNodeInfo): Boolean {
         val indicatorWords = listOf(
-            "Claim Order", "Head to Store", "Start Shopping",
+            "Head to Store", "Start Shopping",
             "Scan Barcode", "Found Item", "Process Order"
         )
         return containsAnyKeyword(rootNode, indicatorWords, depth = 0)
@@ -311,19 +312,30 @@ class RouteMonitorService : AccessibilityService() {
         val preferredPriority = prefs.getBoolean("preferred_priority", true)
         val ignoreUrgent = prefs.getBoolean("ignore_urgent", false)
 
-        val listContainer = findScrollableContainer(rootNode)
         val validMatches = mutableListOf<OfferMatch>()
+        val scrollables = mutableListOf<AccessibilityNodeInfo>()
+        collectScrollableContainers(rootNode, scrollables)
 
-        if (listContainer != null) {
-            for (i in 0 until listContainer.childCount) {
-                val cardNode = listContainer.getChild(i) ?: continue
+        // Prioritize the tallest vertical scrollable list (skips horizontal filter chip bars)
+        val mainList = scrollables.maxByOrNull { node ->
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            r.height()
+        }
+
+        if (mainList != null) {
+            for (i in 0 until mainList.childCount) {
+                val cardNode = mainList.getChild(i) ?: continue
                 val match = evaluateCard(
                     cardNode, allowedStores, allowedHourRanges,
                     minPay, blacklistKeywords, vipWhitelist, preferredPriority, ignoreUrgent
                 )
                 if (match != null) validMatches.add(match)
             }
-        } else {
+        }
+
+        // Fallback: if nested containers hid the cards, evaluate rootNode directly
+        if (validMatches.isEmpty()) {
             val match = evaluateCard(
                 rootNode, allowedStores, allowedHourRanges,
                 minPay, blacklistKeywords, vipWhitelist, preferredPriority, ignoreUrgent
@@ -342,14 +354,18 @@ class RouteMonitorService : AccessibilityService() {
         }
     }
 
-    private fun findScrollableContainer(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-        if (node == null) return null
-        if (node.isScrollable && node.childCount > 1) return node
-        for (i in 0 until node.childCount) {
-            val found = findScrollableContainer(node.getChild(i))
-            if (found != null) return found
+    private fun collectScrollableContainers(node: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo>) {
+        if (node == null) return
+        if (node.isScrollable && node.childCount > 0) {
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            if (r.height() > 250) {
+                out.add(node)
+            }
         }
-        return null
+        for (i in 0 until node.childCount) {
+            collectScrollableContainers(node.getChild(i), out)
+        }
     }
 
     private fun parseTimeRanges(raw: String): List<IntRange> {
@@ -396,6 +412,7 @@ class RouteMonitorService : AccessibilityService() {
     ): OfferMatch? {
         val rawNodes = mutableListOf<TextNodeInfo>()
         collectTextWithPosition(cardNode, rawNodes)
+        if (rawNodes.isEmpty()) return null
 
         if (blacklistKeywords.isNotEmpty()) {
             for (item in rawNodes) {
@@ -433,7 +450,9 @@ class RouteMonitorService : AccessibilityService() {
         var deliveryStartHour: Int? = null
         var windowDisplay = ""
 
-        val timeRegex = Regex("""(\d{1,2})(?::\d{2})?\s*(AM|PM)\s*-\s*\d{1,2}(?::\d{2})?\s*(?:AM|PM)""", RegexOption.IGNORE_CASE)
+        // Supports hyphens (-), en-dashes (–), em-dashes (—), and single "Deliver by 12:00 PM" timestamps
+        val rangeRegex = Regex("""(\d{1,2})(?::\d{2})?\s*(AM|PM)\s*[-–—]\s*\d{1,2}(?::\d{2})?\s*(?:AM|PM)""", RegexOption.IGNORE_CASE)
+        val singleTimeRegex = Regex("""(?:by|at)\s*(\d{1,2})(?::\d{2})?\s*(AM|PM)""", RegexOption.IGNORE_CASE)
 
         for (item in sortedNodes) {
             val text = item.text
@@ -442,7 +461,8 @@ class RouteMonitorService : AccessibilityService() {
                 if (foundStore != null) matchedStore = foundStore
             }
             if (deliveryStartHour == null) {
-                timeRegex.find(text)?.let { match ->
+                val match = rangeRegex.find(text) ?: singleTimeRegex.find(text)
+                if (match != null) {
                     windowDisplay = match.value
                     val rawHour = match.groupValues[1].toIntOrNull() ?: 0
                     val amPm = match.groupValues[2].uppercase()
@@ -684,8 +704,9 @@ class RouteMonitorService : AccessibilityService() {
 
     private fun openTargetOrderClaimPage(cardBounds: Rect) {
         val currentPackage = rootInActiveWindow?.packageName?.toString()
+        val isShipt = currentPackage != null && currentPackage.contains("shipt", ignoreCase = true)
 
-        if (currentPackage != "com.shipt.shopper") {
+        if (!isShipt) {
             val launchIntent = packageManager.getLaunchIntentForPackage("com.shipt.shopper")
             if (launchIntent != null) {
                 launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
